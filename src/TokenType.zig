@@ -437,6 +437,13 @@ pub const TokenType = enum(u16) {
     r13b = initReg(5, 4, 1),
     r14b = initReg(6, 4, 1),
     r15b = initReg(7, 4, 1),
+    //Control
+    cr0 = initReg(0, 5, 8),
+    cr1 = initReg(1, 5, 8),
+    cr2 = initReg(2, 5, 8),
+    cr3 = initReg(3, 5, 8),
+    cr4 = initReg(4, 5, 8),
+    cr8 = initReg(0, 5, 9),
 
     //Keywords
     entry = 0b1100000000000000,
@@ -519,6 +526,10 @@ pub const TokenType = enum(u16) {
         return @backingInt(self) & 0x700 == 0x100;
     }
 
+    pub fn isControlReg(self: TokenType) bool {
+        return @backingInt(self) & 0x700 == 0x500;
+    }
+
     pub fn isMnemonic(self: TokenType) bool {
         return @backingInt(self) < 0x8000;
     }
@@ -553,6 +564,14 @@ pub const TokenType = enum(u16) {
 };
 
 fn initReg(comptime digit: u3, comptime group: u3, comptime size: u8) comptime_int {
+    // digit means /digit
+    // group: 1 - accumulator reg (al, ax, eax, rax)
+    //        2 - byte higher reg (ah, bh, ch, dh)
+    //        3 - byte additional reg (sil, dil, bpl, spl)
+    //        4 - additional reg (r8-r15, xmm8-xmm15 and their smaller parts)
+    //        5 - control reg (cr0,1,2,3,4,8)
+    //        0 - any other regs that are not in previous groups
+    // size in bytes
     comptime {
         var reg: u16 = 0b10 << 14;
         reg |= @as(u16, digit) << 11;

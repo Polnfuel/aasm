@@ -329,6 +329,10 @@ const InstrBytes = struct {
 
     fn init(self: *InstrBytes, reg: Register, rm: CodeOperand, opcode: u8, codegen: *const Codegen) CodegenError!void {
         self.opcode = opcode;
+        if (reg.name.isControlReg()) {
+            utils.printSrcLineErrorFmt("unexpected control register", .{}, codegen.program, codegen.line);
+            return CodegenError.CodeGenFailed;
+        }
         const checked: CodeOperand = if (rm.tag == .mem) CodeOperand{ .op = .{ .mem = try swapBaseIndex(rm.op.mem, codegen) }, .tag = .mem } else rm;
         try self.calcModRm(reg, checked, codegen);
         if (self.modrm != null) {
@@ -1031,6 +1035,20 @@ fn regMem128Encoding(self: *Codegen, mnem: TokenType, opcode: u8, reg: Register,
     }
 }
 
+fn regRegControlEncoding(self: *Codegen, first: Register, second: Register, order: u1) CodegenError!void {
+    const reg = if (order == 0) second else first;
+    const cont = if (order == 0) first else second;
+    if (reg.size() != 8) try self.invalOpSizesError();
+    self.ibytes.reset();
+    self.ibytes.modrm = .{ .mod = 0b11, .reg = InstrBytes.regCode(cont.name), .rm = InstrBytes.regCode(reg.name) };
+    if (cont.name == .cr8) self.ibytes.rex.setR();
+    if (reg.name.isAdditionalReg()) self.ibytes.rex.setB();
+    self.ibytes.twobyteop = true;
+    const opcode: u8 = if (order == 0) 0x22 else 0x20;
+    self.ibytes.opcode = opcode;
+    try self.appendInstrBytes();
+}
+
 // Instructions
 
 fn mov(self: *Codegen, operands: []CodeOperand) CodegenError!void {
@@ -1038,6 +1056,19 @@ fn mov(self: *Codegen, operands: []CodeOperand) CodegenError!void {
     const second = operands[1];
     if (first.tag == .reg) {
         if (second.tag == .reg or second.tag == .mem) {
+            if (second.tag == .reg) {
+                if (first.op.reg.r.name.isControlReg() and !second.op.reg.r.name.isControlReg()) {
+                    @branchHint(.unlikely);
+                    // mov cr0, rax
+                    try self.regRegControlEncoding(first.op.reg.r, second.op.reg.r, 0);
+                    return;
+                } else if (!first.op.reg.r.name.isControlReg() and second.op.reg.r.name.isControlReg()) {
+                    @branchHint(.unlikely);
+                    // mov rax, cr0
+                    try self.regRegControlEncoding(first.op.reg.r, second.op.reg.r, 1);
+                    return;
+                }
+            }
             const opcode: u8 = if (first.op.reg.r.size() == 1) 0x8A else 0x8B;
             try self.regMemEncoding(first.op.reg.r, second, opcode, 0b1111);
         } else if (second.tag == .imm or second.tag == .lbl) {

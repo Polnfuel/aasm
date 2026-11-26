@@ -230,6 +230,31 @@ test "mov reg, r/m" {
     try std.testing.expectEqualSlices(u8, expected, actual);
 }
 
+test "control regs" {
+    const content: []const u8 =
+        \\@code
+        \\mov rax, cr1
+        \\mov cr1, rax
+        \\mov cr4, r8
+        \\mov r11, cr3
+        \\mov rdx, cr8
+        \\mov r10, cr8
+        \\mov cr8, rcx
+        \\mov cr8, r9
+        \\
+    ;
+
+    const actual = codegenContent(content) catch |err| {
+        utils.handleError(err);
+        return;
+    };
+    defer utils.alloc.free(actual);
+
+    const expected: []const u8 = &.{ 0x0F, 0x20, 0xC8, 0x0F, 0x22, 0xC8, 0x41, 0x0F, 0x22, 0xE0, 0x41, 0x0F, 0x20, 0xDB, 0x44, 0x0F, 0x20, 0xC2, 0x45, 0x0F, 0x20, 0xC2, 0x44, 0x0F, 0x22, 0xC1, 0x45, 0x0F, 0x22, 0xC1 };
+
+    try std.testing.expectEqualSlices(u8, expected, actual);
+}
+
 test "sseNP0F" {
     const content: []const u8 =
         \\@code

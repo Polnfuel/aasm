@@ -931,12 +931,18 @@ fn checkMemOperand(self: *const Parser, oper: *MemOperand, line: u16) ParserErro
         if (oper.base.name == .rip and oper.index.size() != 0) {
             utils.printSrcLineError("rip-relative addressing with index is not allowed", self.program, line);
             return ParserError.ParsingFailed;
+        } else if (oper.base.name.isControlReg()) {
+            utils.printSrcLineError("control register in addressing is not allowed", self.program, line);
+            return ParserError.ParsingFailed;
         }
     }
     if (oper.index.size() > 0) {
         i_size = oper.index.size();
         if (oper.index.name == .rip) {
             utils.printSrcLineError("rip register cannot be index", self.program, line);
+            return ParserError.ParsingFailed;
+        } else if (oper.base.name.isControlReg()) {
+            utils.printSrcLineError("control register in addressing is not allowed", self.program, line);
             return ParserError.ParsingFailed;
         }
     }
