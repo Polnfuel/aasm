@@ -2229,6 +2229,8 @@ fn initialPass(self: *Codegen) CodegenError!void {
                     .pushfq => try self.relaxation.appendByte(0x9C),
                     .in => try self.in(operands),
                     .out => try self.out(operands),
+                    .rdmsr => try self.relaxation.appendSlice(&.{ 0x0F, 0x32 }),
+                    .wrmsr => try self.relaxation.appendSlice(&.{ 0x0F, 0x30 }),
                     else => {
                         const sse = sseMnemGroup(cpuinstr.mnem);
                         switch (sse) {

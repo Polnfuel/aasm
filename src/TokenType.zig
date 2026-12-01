@@ -10,6 +10,8 @@ pub const TokenType = enum(u16) {
     hlt,
     iretq,
     pushfq,
+    rdmsr,
+    wrmsr,
     dec = initInstr(0, 0, 1, 0),
     div,
     idiv,
