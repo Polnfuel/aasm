@@ -9,6 +9,7 @@ pub const TokenType = enum(u16) {
     // Priveleged
     hlt,
     iretq,
+    pushfq,
     dec = initInstr(0, 0, 1, 0),
     div,
     idiv,

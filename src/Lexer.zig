@@ -345,6 +345,7 @@ const keywords: SortedKeywords = .init(&.{
     .{ "psrldq", TokenType.psrldq },
     .{ "psubsb", TokenType.psubsb },
     .{ "psubsw", TokenType.psubsw },
+    .{ "pushfq", TokenType.pushfq },
     .{ "repeat", TokenType.repeat },
     .{ "shufpd", TokenType.shufpd },
     .{ "shufps", TokenType.shufps },

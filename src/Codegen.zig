@@ -2226,6 +2226,7 @@ fn initialPass(self: *Codegen) CodegenError!void {
                     .invlpg, .lgdt, .lidt => try self.group4(cpuinstr.mnem, operands[0]),
                     .ltr => try self.group5(cpuinstr.mnem, operands[0]),
                     .iretq => try self.relaxation.appendSlice(&.{ 0x48, 0xCF }),
+                    .pushfq => try self.relaxation.appendByte(0x9C),
                     .in => try self.in(operands),
                     .out => try self.out(operands),
                     else => {
