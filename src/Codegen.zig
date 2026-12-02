@@ -1700,6 +1700,26 @@ fn group5(self: *Codegen, mnem: TokenType, operand: CodeOperand) CodegenError!vo
     }
 }
 
+fn group6(self: *Codegen, mnem: TokenType, operand: CodeOperand) CodegenError!void {
+    if (operand.tag == .mem) {
+        const rm_size = nonNullSize(operand.op.mem.size, 4);
+        if (rm_size != 4) {
+            try self.invalOpSizesError();
+        }
+        const reg = InstrBytes.digitToReg(if (mnem == .ldmxcsr) 2 else 3);
+        self.ibytes.reset();
+        try self.ibytes.init(reg, operand, 0xAE, self);
+        self.ibytes.twobyteop = true;
+        try self.appendInstrBytes();
+        if (self.ibytes.reloc) |*reloc| {
+            try self.relaxation.addReloc(reloc.*);
+        }
+    } else {
+        utils.printSrcLineError("operand must be memory", self.program, self.line);
+        return CodegenError.CodeGenFailed;
+    }
+}
+
 const SseGroup = enum {
     r128rm128,
     r128r128m64,
@@ -2231,6 +2251,8 @@ fn initialPass(self: *Codegen) CodegenError!void {
                     .out => try self.out(operands),
                     .rdmsr => try self.relaxation.appendSlice(&.{ 0x0F, 0x32 }),
                     .wrmsr => try self.relaxation.appendSlice(&.{ 0x0F, 0x30 }),
+                    .fninit => try self.relaxation.appendSlice(&.{ 0xDB, 0xE3 }),
+                    .ldmxcsr, .stmxcsr => try self.group6(cpuinstr.mnem, operands[0]),
                     else => {
                         const sse = sseMnemGroup(cpuinstr.mnem);
                         switch (sse) {

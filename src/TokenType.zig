@@ -7,6 +7,7 @@ pub const TokenType = enum(u16) {
     cli,
     sti,
     // Priveleged
+    fninit,
     hlt,
     iretq,
     pushfq,
@@ -58,7 +59,8 @@ pub const TokenType = enum(u16) {
     lgdt,
     lidt,
     ltr,
-
+    ldmxcsr,
+    stmxcsr,
     adc = initInstr(0, 0, 2, 0),
     add,
     @"and",
