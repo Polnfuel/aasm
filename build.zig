@@ -56,19 +56,8 @@ pub fn build(b: *std.Build) void {
     utils.addImport("Program", program);
     lexer.addImport("Program", program);
 
-    const const_expr_eval = b.addModule("ConstExprEval", .{
-        .root_source_file = b.path("src/ConstExprEval.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "utils", .module = utils },
-            .{ .name = "Lexer", .module = lexer },
-            .{ .name = "Program", .module = program },
-        },
-    });
-
-    const addr_expr_eval = b.addModule("AddrExprEval", .{
-        .root_source_file = b.path("src/AddrExprEval.zig"),
+    const expr_eval = b.addModule("ExprEval", .{
+        .root_source_file = b.path("src/ExprEval.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -86,13 +75,11 @@ pub fn build(b: *std.Build) void {
             .{ .name = "utils", .module = utils },
             .{ .name = "Lexer", .module = lexer },
             .{ .name = "Program", .module = program },
-            .{ .name = "ConstExprEval", .module = const_expr_eval },
-            .{ .name = "AddrExprEval", .module = addr_expr_eval },
+            .{ .name = "ExprEval", .module = expr_eval },
         },
     });
 
-    const_expr_eval.addImport("Parser", parser);
-    addr_expr_eval.addImport("Parser", parser);
+    expr_eval.addImport("Parser", parser);
 
     const codegen = b.addModule("Codegen", .{
         .root_source_file = b.path("src/Codegen.zig"),

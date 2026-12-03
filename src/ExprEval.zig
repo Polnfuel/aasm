@@ -13,7 +13,6 @@ const Displacement = Program.Displacement;
 const Parser = @import("Parser");
 
 const ParserError = Parser.ParserError;
-const ExtendedError = ParserError || error{RegEncountered};
 
 const Eval = @This();
 
@@ -29,7 +28,6 @@ const Ast = struct {
     pub const Node = struct {
         op: NodeType,
         data: NodeData,
-        depth: i16 = 0,
 
         const NodeType = enum(u8) {
             term,
@@ -83,7 +81,7 @@ const Ast = struct {
 
     pub fn addNode(self: *Ast, node: Node) !NodeIndex {
         const ind: NodeIndex = @truncate(self.nodes.items.len);
-        try self.nodes.append(utils.alloc, .{ .op = node.op, .data = node.data, .depth = self.cur_depth });
+        try self.nodes.append(utils.alloc, .{ .op = node.op, .data = node.data });
         return ind;
     }
 
@@ -106,7 +104,6 @@ const Ast = struct {
             .data = .{
                 .binary = .{ .op_token = op_token, .lhs = left, .rhs = right },
             },
-            .depth = self.cur_depth,
         });
         return ind;
     }
@@ -123,9 +120,10 @@ const Sign = enum {
 
 ast: Ast,
 parser: *Parser,
+mode: enum { address, constant },
 line: u16 = 0,
 comps: std.ArrayList(LargeInt) = .empty,
-memop: *MemOperand,
+memop: *MemOperand = undefined,
 
 // Printing
 
@@ -138,11 +136,11 @@ fn printNode(self: *Eval, node_ind: NodeIndex, depth: usize) void {
     switch (node.op) {
         .term, .sizeof, .alignof => {
             const token = self.parser.program.tokens.items[node.data.token];
-            std.debug.print("{s} {d}\n", .{ utils.stringValue(if (token.val_ind < std.math.maxInt(u16) - 5) token.val_ind else 0), node.depth });
+            std.debug.print("{s}\n", .{utils.stringValue(if (token.val_ind < std.math.maxInt(u16) - 5) token.val_ind else 0)});
         },
         .reg => {
             const token = self.parser.program.tokens.items[node.data.token];
-            std.debug.print("{t} {d}\n", .{ token.type, node.depth });
+            std.debug.print("{t}\n", .{token.type});
         },
         .add_unary, .sub_unary, .bitwise_not => {
             std.debug.print("\n", .{});
@@ -163,7 +161,7 @@ fn printAst(self: *Eval) void {
 
 // Checking
 
-fn checkScale(self: *const Parser, scale: LargeInt, token: Token) ParserError!u8 {
+fn checkScale(self: *const Parser, scale: LargeInt, token: Token) ParserError!MemSize {
     switch (scale) {
         1, 2, 4, 8 => {
             return @truncate(@abs(scale));
@@ -176,17 +174,17 @@ fn checkScale(self: *const Parser, scale: LargeInt, token: Token) ParserError!u8
 }
 
 fn mergeDisplacement(self: *Eval) ParserError!void {
-    var offset: LargeInt = 0;
+    var disp: LargeInt = 0;
 
     for (self.comps.items) |comp| {
-        offset = std.math.add(LargeInt, offset, comp) catch {
+        disp = std.math.add(LargeInt, disp, comp) catch {
             utils.printSrcLineError("displacement value overflowed 128 bit", self.parser.program, self.line);
             return ParserError.ParsingFailed;
         };
     }
 
-    self.memop.disp = std.math.cast(i32, offset) orelse @bitCast(std.math.cast(u32, offset) orelse {
-        utils.printSrcLineErrorFmt("displacement value {d} doesn't fit in 32 bits", .{offset}, self.parser.program, self.line);
+    self.memop.disp = std.math.cast(i32, disp) orelse @bitCast(std.math.cast(u32, disp) orelse {
+        utils.printSrcLineErrorFmt("displacement value {d} doesn't fit in 32 bits", .{disp}, self.parser.program, self.line);
         return ParserError.ParsingFailed;
     });
 }
@@ -312,32 +310,13 @@ fn evaluateConstNode(self: *Eval, node: Ast.Node) ParserError!?LargeInt {
                     if (self.parser.program.constants.get(token.val_ind)) |imm| {
                         return largeIntFromImm(imm);
                     } else {
-                        if (node.depth > 0) {
-                            utils.printSrcLineColError("nested label in expression", self.parser.program, token.line, token.col);
-                            return ParserError.ParsingFailed;
-                        }
                         return null;
                     }
                 },
                 else => unreachable,
             }
         },
-        .reg => {
-            if (node.depth > 0) {
-                const token = self.parser.program.tokens.items[node.data.token];
-                utils.printSrcLineColError("nested register in expression", self.parser.program, token.line, token.col);
-                return ParserError.ParsingFailed;
-            }
-            return null;
-        },
-        .field => {
-            if (node.depth > 0) {
-                const token = self.parser.program.tokens.items[node.data.token];
-                utils.printSrcLineColError("nested label in expression", self.parser.program, token.line, token.col);
-                return ParserError.ParsingFailed;
-            }
-            return null;
-        },
+        .reg, .field => return null,
         .sizeof, .alignof => {
             const token = self.parser.program.tokens.items[node.data.token];
             if (token.type.isDataDirective()) {
@@ -438,7 +417,7 @@ fn evaluateConstNode(self: *Eval, node: Ast.Node) ParserError!?LargeInt {
     unreachable;
 }
 
-fn evaluateNode(self: *Eval, node: Ast.Node, sign: Sign) ParserError!void {
+fn evaluateAddrNode(self: *Eval, node: Ast.Node, sign: Sign) ParserError!void {
     switch (node.op) {
         .term => {
             if (try self.evaluateConstNode(node)) |value| {
@@ -498,16 +477,16 @@ fn evaluateNode(self: *Eval, node: Ast.Node, sign: Sign) ParserError!void {
                     utils.printSrcLineColError("bitwise_not operation on non-constant expression", self.parser.program, token.line, token.col);
                     return ParserError.ParsingFailed;
                 }
-                try self.evaluateNode(child_node, if (node.op == .sub_unary) sign.invert() else sign);
+                try self.evaluateAddrNode(child_node, if (node.op == .sub_unary) sign.invert() else sign);
             }
         },
         .add_binary => {
-            try self.evaluateNode(self.ast.nodes.items[node.data.binary.lhs], sign);
-            try self.evaluateNode(self.ast.nodes.items[node.data.binary.rhs], sign);
+            try self.evaluateAddrNode(self.ast.nodes.items[node.data.binary.lhs], sign);
+            try self.evaluateAddrNode(self.ast.nodes.items[node.data.binary.rhs], sign);
         },
         .sub_binary => {
-            try self.evaluateNode(self.ast.nodes.items[node.data.binary.lhs], sign);
-            try self.evaluateNode(self.ast.nodes.items[node.data.binary.rhs], sign.invert());
+            try self.evaluateAddrNode(self.ast.nodes.items[node.data.binary.lhs], sign);
+            try self.evaluateAddrNode(self.ast.nodes.items[node.data.binary.rhs], sign.invert());
         },
         .mult => {
             const left = self.ast.nodes.items[node.data.binary.lhs];
@@ -605,8 +584,43 @@ fn evaluateNode(self: *Eval, node: Ast.Node, sign: Sign) ParserError!void {
     }
 }
 
+fn evaluateConstExpr(self: *Eval) ParserError!Immediate {
+    const large = try self.evaluateConstNode(self.ast.nodes.items[self.ast.root]) orelse {
+        unreachable;
+    };
+    var imm: Immediate = undefined;
+    if (large < 0) {
+        imm.bits = @bitCast(std.math.cast(i64, large) orelse {
+            const tok_ind = switch (Ast.Node.NodeType.group(self.ast.nodes.items[self.ast.root].op)) {
+                0 => self.ast.nodes.items[self.ast.root].data.token,
+                1 => self.ast.nodes.items[self.ast.root].data.unary.op_token,
+                2 => self.ast.nodes.items[self.ast.root].data.binary.op_token,
+                else => unreachable,
+            };
+            const token = self.parser.program.tokens.items[tok_ind];
+            utils.printSrcLineColError("result of expression doesn't fit in 64 bits", self.parser.program, token.line, token.col);
+            return ParserError.ParsingFailed;
+        });
+        imm.sign = .i;
+    } else {
+        imm.bits = @bitCast(std.math.cast(u64, large) orelse {
+            const tok_ind = switch (Ast.Node.NodeType.group(self.ast.nodes.items[self.ast.root].op)) {
+                0 => self.ast.nodes.items[self.ast.root].data.token,
+                1 => self.ast.nodes.items[self.ast.root].data.unary.op_token,
+                2 => self.ast.nodes.items[self.ast.root].data.binary.op_token,
+                else => unreachable,
+            };
+            const token = self.parser.program.tokens.items[tok_ind];
+            utils.printSrcLineColError("result of expression doesn't fit in 64 bits", self.parser.program, token.line, token.col);
+            return ParserError.ParsingFailed;
+        });
+        imm.sign = .u;
+    }
+    return imm;
+}
+
 fn split(self: *Eval) ParserError!void {
-    try self.evaluateNode(self.ast.nodes.items[self.ast.root], .plus);
+    try self.evaluateAddrNode(self.ast.nodes.items[self.ast.root], .plus);
 }
 
 fn largeIntFromToken(program: *const Program, token: Token) ParserError!LargeInt {
@@ -653,6 +667,13 @@ fn parseFieldAccess(self: *Eval, parent: NodeIndex, dot_token: TokenIndex) Parse
 fn parseTerm(self: *Eval) ParserError!NodeIndex {
     var token = self.parser.consume();
     if (token.type.isReg()) {
+        if (self.mode == .constant) {
+            utils.printSrcLineColError("unexpected token in expression", self.parser.program, token.line, token.col);
+            return ParserError.ParsingFailed;
+        } else if (self.ast.cur_depth > 0) {
+            utils.printSrcLineColError("nested register in expression", self.parser.program, token.line, token.col);
+            return ParserError.ParsingFailed;
+        }
         return try self.ast.addNode(.{ .op = .reg, .data = .{ .token = @truncate(self.parser.pos - 1) } });
     }
     switch (token.type) {
@@ -667,6 +688,13 @@ fn parseTerm(self: *Eval) ParserError!NodeIndex {
                 const dot_token: TokenIndex = @truncate(self.parser.pos);
                 token = self.parser.consume(); // .
                 if (self.parser.program.data_vars.contains(label)) {
+                    if (self.mode == .constant) {
+                        utils.printSrcLineColError("expected constant name", self.parser.program, left_token.line, left_token.col);
+                        return ParserError.ParsingFailed;
+                    } else if (self.ast.cur_depth > 0) {
+                        utils.printSrcLineColError("nested label in expression", self.parser.program, left_token.line, left_token.col);
+                        return ParserError.ParsingFailed;
+                    }
                     const variable_node = try self.ast.addNode(.{ .op = .term, .data = .{ .token = left_ind } });
                     return try self.parseFieldAccess(variable_node, dot_token);
                 } else if (if (self.parser.program.types.get(left_token.val_ind)) |ty| ty == .@"enum" else false) {
@@ -683,11 +711,24 @@ fn parseTerm(self: *Eval) ParserError!NodeIndex {
                         utils.printSrcLineColError("expected enum field", self.parser.program, token.line, token.col);
                         return ParserError.ParsingFailed;
                     }
-                } else {
+                } else if (self.mode == .address) {
                     utils.printSrcLineColError("only enum type or data variable fields can be accessed in address expression", self.parser.program, left_token.line, left_token.col);
+                    return ParserError.ParsingFailed;
+                } else {
+                    utils.printSrcLineColError("only enum type can be accessed in constant expression", self.parser.program, token.line, token.col);
                     return ParserError.ParsingFailed;
                 }
             } else {
+                const is_const = self.parser.program.constants.contains(label);
+                if (!is_const) {
+                    if (self.mode == .constant) {
+                        utils.printSrcLineColError("expected constant name", self.parser.program, token.line, token.col);
+                        return ParserError.ParsingFailed;
+                    } else if (self.ast.cur_depth > 0) {
+                        utils.printSrcLineColError("nested label in expression", self.parser.program, token.line, token.col);
+                        return ParserError.ParsingFailed;
+                    }
+                }
                 return try self.ast.addNode(.{ .op = .term, .data = .{ .token = left_ind } });
             }
         },
@@ -706,14 +747,14 @@ fn parseTerm(self: *Eval) ParserError!NodeIndex {
             }
         },
         .OpenParen => {
-            const expr = try self.parseConstExpr();
+            const expr = try self.parseExpr();
             token = self.parser.consume();
             try self.parser.expectToken(token, .CloseParen);
             self.ast.cur_depth -= 1;
             return expr;
         },
         else => {
-            utils.printSrcLineColError("unexpected token in address expression", self.parser.program, token.line, token.col);
+            utils.printSrcLineColError("unexpected token in expression", self.parser.program, token.line, token.col);
             return ParserError.ParsingFailed;
         },
     }
@@ -805,21 +846,36 @@ fn parseBitwiseOr(self: *Eval) ParserError!NodeIndex {
     return left;
 }
 
-fn parseConstExpr(self: *Eval) ParserError!NodeIndex {
+fn parseExpr(self: *Eval) ParserError!NodeIndex {
     self.ast.cur_depth += 1;
     return try self.parseBitwiseOr();
 }
 
-pub fn parse(parser: *Parser, memop: *MemOperand) ParserError!void {
-    var eval = Eval{ .ast = Ast{}, .parser = parser, .memop = memop };
-    eval.line = eval.parser.peek().line;
+pub fn parseAddress(parser: *Parser, memop: *MemOperand) ParserError!void {
+    var eval = Eval{
+        .ast = Ast{},
+        .parser = parser,
+        .mode = .address,
+        .line = parser.peek().line,
+        .memop = memop,
+    };
     defer eval.ast.nodes.deinit(utils.alloc);
     defer eval.comps.deinit(utils.alloc);
 
-    const root = try eval.parseConstExpr();
-    eval.ast.root = root;
-    // eval.printAst();
+    eval.ast.root = try eval.parseExpr();
+    // if (!utils.flags.quiet) eval.printAst();
 
     try eval.split();
     try eval.mergeDisplacement();
+}
+
+pub fn parseConstant(parser: *Parser) ParserError!Immediate {
+    var eval = Eval{ .ast = Ast{}, .parser = parser, .mode = .constant };
+    defer eval.ast.nodes.deinit(utils.alloc);
+
+    eval.ast.root = try eval.parseExpr();
+    // if (!utils.flags.quiet) eval.printAst();
+
+    const result = try eval.evaluateConstExpr();
+    return result;
 }

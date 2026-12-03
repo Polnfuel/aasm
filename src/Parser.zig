@@ -16,8 +16,7 @@ const CodeInstruction = Program.CodeInstruction;
 const Alignment = Program.Alignment;
 const TypeName = Program.TypeName;
 
-const ConstExprEval = @import("ConstExprEval");
-const AddrExprEval = @import("AddrExprEval");
+const ExprEval = @import("ExprEval");
 
 const Parser = @This();
 
@@ -229,7 +228,7 @@ fn parseConstBlock(self: *Parser) ParserError!void {
         token = self.consume();
         try self.expectToken(token, .Colon);
         const res = try self.program.constants.getOrPut(utils.alloc, name.val_ind);
-        res.value_ptr.* = try ConstExprEval.parse(self);
+        res.value_ptr.* = try ExprEval.parseConstant(self);
         token = self.consume();
         try self.expectToken(token, .NewLine);
     }
@@ -273,7 +272,7 @@ fn parseEnumDeclaration(self: *Parser) ParserError!void {
         token = self.consume();
         if (token.type == .Colon) {
             const expr_token = token;
-            const num = try ConstExprEval.parse(self);
+            const num = try ExprEval.parseConstant(self);
             if (num.sign == .i) {
                 utils.printSrcLineColError("expected non-negative number", self.program, expr_token.line, expr_token.col);
                 return ParserError.ParsingFailed;
@@ -315,7 +314,7 @@ fn parseAlignInstr(self: *Parser) ParserError!?Alignment {
         return null;
     }
     self.consumeVoid();
-    const alignment = try ConstExprEval.parse(self);
+    const alignment = try ExprEval.parseConstant(self);
     if (std.math.isPowerOfTwo(alignment.bits)) {
         if (alignment.bits <= 4096) {
             return Program.alignmentFromBytes(alignment.bits);
@@ -421,7 +420,7 @@ fn parseType(self: *Parser) ParserError!TypeName {
         // array type
         self.consumeVoid();
         token = self.peek();
-        const len = try ConstExprEval.parse(self);
+        const len = try ExprEval.parseConstant(self);
         if (len.sign == .u and len.fitsInBytes() <= 4 and len.bits > 0) {
             type_name = try self.program.types.putArrayType(.{ .len = @intCast(len.bits), .type = type_name });
         } else {
@@ -544,7 +543,7 @@ fn parseRepeatWithDatagen(self: *Parser, backed_type: TypeName, pos: u32, infer_
     try self.expectToken(token, .OpenParen);
     token = self.peek();
     const count_token = token;
-    const count = try ConstExprEval.parse(self);
+    const count = try ExprEval.parseConstant(self);
     const count_value: u32 = switch (count.sign) {
         .u => @truncate(count.bits),
         .i => {
@@ -583,7 +582,7 @@ fn parseRepeatWithDatagen(self: *Parser, backed_type: TypeName, pos: u32, infer_
         }
     } else {
         const prim_size: u8 = @truncate(backed.size(self.program));
-        const imm = try ConstExprEval.parse(self);
+        const imm = try ExprEval.parseConstant(self);
         for (0..count_value) |i| {
             self.insertImmediateBytes(imm, prim_size, @truncate(pos + i * prim_size));
         }
@@ -646,7 +645,7 @@ fn parseArrayWithDatagen(self: *Parser, len: u32, backed_type: TypeName, pos: u3
             // Primitive number value
             self.revert();
             const expr_token = self.peek();
-            const value = try ConstExprEval.parse(self);
+            const value = try ExprEval.parseConstant(self);
             if (value.fitsInBytes() <= data_size) {
                 if (len == 0) try self.reserveTopDataBlock(data_size);
                 self.insertImmediateBytes(value, @truncate(data_size), pos + data_size * cur_len);
@@ -738,7 +737,7 @@ fn parseStructWithDatagen(self: *Parser, type_name: TypeName, pos: u32) ParserEr
         switch (field_type) {
             .d8, .d16, .d32, .d64, .d128 => {
                 const expr_token = self.peek();
-                const value = try ConstExprEval.parse(self);
+                const value = try ExprEval.parseConstant(self);
                 if (value.fitsInBytes() <= field_size) {
                     self.insertImmediateBytes(value, @truncate(field_size), pos + field_offset);
                 } else {
@@ -804,7 +803,7 @@ fn parseDataInstr(self: *Parser) ParserError!void {
                 offset = try self.program.data_block.alignBuffer(instr_align);
                 len.bits = try self.parseArrayWithDatagen(@truncate(len.bits), type_name, @truncate(self.program.data_block.buffer.items.len));
             } else {
-                len = try ConstExprEval.parse(self);
+                len = try ExprEval.parseConstant(self);
                 if (len.sign == .u and len.fitsInBytes() <= 4 and len.bits > 0) {
                     token = self.consume();
                     try self.expectToken(token, .CloseBracket);
@@ -838,7 +837,7 @@ fn parseDataInstr(self: *Parser) ParserError!void {
                 // primitive type initialization
                 const instr_align = try self.checkProperAlignment(align_token, basic_type.alignment(self.program), alignment);
                 offset = try self.program.data_block.alignBuffer(instr_align);
-                const imm = try ConstExprEval.parse(self);
+                const imm = try ExprEval.parseConstant(self);
                 try self.appendImmediateBytes(imm, @truncate(basic_type.size(self.program)));
             } else unreachable;
         }
@@ -1064,7 +1063,7 @@ fn parseMemAddrOperand(self: *Parser) ParserError!MemOperand {
     token = self.consume();
     try self.expectToken(token, .OpenBracket);
 
-    try AddrExprEval.parse(self, &memop);
+    try ExprEval.parseAddress(self, &memop);
 
     token = self.consume();
     try self.expectToken(token, .CloseBracket);
@@ -1110,7 +1109,7 @@ fn parseCodeOperand(self: *Parser) ParserError!CodeOperand {
             const label = token.val_ind;
             const is_constant = self.program.constants.contains(label);
             if (is_constant) {
-                const value = try ConstExprEval.parse(self);
+                const value = try ExprEval.parseConstant(self);
                 oper = .initImm(value);
                 op = .imm;
             } else {
@@ -1131,7 +1130,7 @@ fn parseCodeOperand(self: *Parser) ParserError!CodeOperand {
                         if (ty == .@"enum") {
                             self.revert();
                             self.revert();
-                            const value = try ConstExprEval.parse(self);
+                            const value = try ExprEval.parseConstant(self);
                             oper = .initImm(value);
                             op = .imm;
                         } else {
@@ -1148,7 +1147,7 @@ fn parseCodeOperand(self: *Parser) ParserError!CodeOperand {
                 }
             }
         } else {
-            const value = try ConstExprEval.parse(self);
+            const value = try ExprEval.parseConstant(self);
             if (op == .none) {
                 oper = .initImm(value);
                 op = .imm;
